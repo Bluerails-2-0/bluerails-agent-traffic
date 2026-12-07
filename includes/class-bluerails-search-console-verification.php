@@ -106,9 +106,12 @@ class Bluerails_Search_Console_Verification {
 	}
 
 	/**
-	 * Background refresh (WP-cron). A 200 replaces the cached config. 400/401/403/404 mean Bluerails
-	 * refuses this key or site, so the tag switches off. A network error, a 5xx or anything else keeps
-	 * the last good config and retries in five minutes.
+	 * Background refresh (WP-cron). Only Bluerails' own answers change the config: a 200 whose body is
+	 * a JSON object (parsed as above, so a bad code reads as off) or a 400/401 (Bluerails refuses this
+	 * site or key: off). Anything else keeps the last good config and retries in five minutes: a
+	 * network error, a body that is not a JSON object (a proxy's HTML page, a body cut at the size
+	 * cap), a 403/404 (a WAF rule, a deploy without the route), a 5xx. Dropping the tag is the costly
+	 * direction, so an error must not do it; the seven-day limit ends a failure that never clears.
 	 */
 	public function refresh_config() {
 		$before       = self::printed_code( get_option( self::OPT_LAST_CONFIG, null ) );
@@ -138,10 +141,11 @@ class Bluerails_Search_Console_Verification {
 		$status = is_wp_error( $response ) ? 0 : (int) wp_remote_retrieve_response_code( $response );
 		if ( 200 === $status ) {
 			$body = json_decode( (string) wp_remote_retrieve_body( $response ), true );
-			self::store( self::parse_config( $body ), $before );
-			return;
-		}
-		if ( in_array( $status, array( 400, 401, 403, 404 ), true ) ) {
+			if ( is_array( $body ) ) {
+				self::store( self::parse_config( $body ), $before );
+				return;
+			}
+		} elseif ( 400 === $status || 401 === $status ) {
 			self::store( array( 'enabled' => false ), $before );
 			return;
 		}

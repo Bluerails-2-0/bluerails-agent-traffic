@@ -418,10 +418,15 @@ or `{ "enabled": false }`. `parse_config()` accepts only `enabled` exactly `true
 
 | Answer | Cached | Printed |
 |---|---|---|
-| 200 (parsed as above) | transient 1 h, and kept as last good | the code, or nothing |
-| 400, 401, 403, 404 | off, 1 h, and kept as last good | nothing |
-| network error, 5xx, 3xx (no redirects followed), anything else | last good kept, retried after 5 min | last good |
+| 200 whose body is a JSON object (parsed as above) | transient 1 h, and kept as last good | the code, or nothing |
+| 400 (bad site), 401 (bad or revoked key) | off, 1 h, and kept as last good | nothing |
+| anything else: network error, a 200 that is not a JSON object (a proxy's or security plugin's HTML page, a body cut at the 4 KB cap), 403 (a WAF rule), 404 (a deploy without the route), 5xx, 3xx (no redirects followed), 429 | last good kept, retried after 5 min | last good |
 | last good fetched more than 7 days ago | | nothing |
+
+Only Bluerails' own answers switch the tag off. Dropping it is the costly direction (Google starts its
+grace period for our ownership), keeping it for a while costs nothing (the code is public), so an
+error on the way, on the hotel's host or at Bluerails' edge keeps the last good code. The seven-day
+limit ends a failure that never clears.
 
 Same mechanics as the OpenAI Ads module: transient `bluerails_gsc_verification`, last good in the
 option `bluerails_gsc_verification_last` stamped with `fetched_at`, one
@@ -429,6 +434,9 @@ option `bluerails_gsc_verification_last` stamped with `fetched_at`, one
 expired, never a request while a visitor waits. `https` only (http only with `WP_DEBUG`),
 `redirection => 0`, `limit_response_size => 4096`, `timeout => 5`. Saving a new API key or endpoint
 clears both (and purges, below, if a tag was printed). Deactivation clears the scheduled event.
+When a code passes the seven-day limit it stops printing on pages WordPress renders, but nothing purges
+pages already cached with it; they keep the tag until the cache expires (the direction that keeps
+ownership, and it only happens when Bluerails has been unreachable for a week).
 
 **Output.** On `wp_head` (priority 1), exactly one
 `<meta name="google-site-verification" content="<esc_attr(code)>" />` and nothing else, on front-end
@@ -533,6 +541,11 @@ WordPress Options API, plus BLUE-2725's cached config (`bluerails_oai_ads_config
 (`bluerails_gsc_verification` transient, `bluerails_gsc_verification_last` option).
 
 ## Cutting a release
+
+**1.9.0 release gate (BLUE-2815).** Do not tag 1.9.0 until the Favorite walk: 1.9.0 zip installed on
+favorite-mainz.de, staff page code switched on, our tag printed alongside the agency's
+(byte-identical), and Google's Verify passing under productops@ with the tag coming only from the
+plugin (BLUE-2816 step 3-5). The Discovery endpoint must be in prod first.
 
 Before cutting: `php bin/boot-test.php` must exit 0 — it also runs in CI on every PR touching
 `*.php` (`.github/workflows/boot-test.yml`, triggered on any `.php` file at any depth), but

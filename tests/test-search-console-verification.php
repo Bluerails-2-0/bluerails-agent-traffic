@@ -196,17 +196,19 @@ check( 'a 200 "on" is cached for an hour with when it was fetched', 3600 === $GL
 check( 'a 200 "on" is kept as the last good config', $code_a === $GLOBALS['opts'][ LAST ]['code'] );
 
 // --- refresh: status handling -----------------------------------------------------------------
-foreach ( array( 400, 401, 403, 404 ) as $status ) {
+// Only Bluerails' own answers switch off: 400 (bad site), 401 (bad key), or a 200 JSON object.
+foreach ( array( 400, 401 ) as $status ) {
 	reset_state();
 	$GLOBALS['opts'][ LAST ] = on_config( $code_a );
 	respond( $status, '{"error":"x"}' );
 	module()->refresh_config();
 	check( "a $status stores off (transient and last good)", false === $GLOBALS['transients'][ T ]['value']['enabled'] && 3600 === $GLOBALS['transients'][ T ]['ttl'] && false === $GLOBALS['opts'][ LAST ]['enabled'] );
 }
-foreach ( array( 500, 502, 503, 302, 429, 405 ) as $status ) {
+// A WAF's 403, a deploy without the route (404), 5xx, redirects, rate limits: not a decision.
+foreach ( array( 403, 404, 500, 502, 503, 302, 429, 405 ) as $status ) {
 	reset_state();
 	$GLOBALS['opts'][ LAST ] = on_config( $code_a, 3600 );
-	respond( $status, '' );
+	respond( $status, '<html>error page</html>' );
 	module()->refresh_config();
 	check( "a $status keeps the last good code and retries in five minutes", 300 === $GLOBALS['transients'][ T ]['ttl'] && $code_a === $GLOBALS['transients'][ T ]['value']['code'] && $code_a === $GLOBALS['opts'][ LAST ]['code'] );
 }
@@ -222,11 +224,28 @@ respond( 503, '' );
 module()->refresh_config();
 check( 'a 5xx with no last good config: off for five minutes, nothing stored as last good', false === $GLOBALS['transients'][ T ]['value']['enabled'] && 300 === $GLOBALS['transients'][ T ]['ttl'] && ! isset( $GLOBALS['opts'][ LAST ] ) );
 
-reset_state();
-$GLOBALS['opts'][ LAST ] = on_config( $code_a );
-respond( 200, 'not json <html>' );
-module()->refresh_config();
-check( 'a 200 that is not JSON stores off', false === $GLOBALS['opts'][ LAST ]['enabled'] );
+$not_answers = array(
+	'an HTML page'                              => '<html>proxy or security plugin page</html>',
+	'JSON cut at the size cap'                  => '{"enabled": true, "code": "' . substr( $code_a, 0, 10 ),
+	'an empty body'                             => '',
+	'the JSON literal null'                     => 'null',
+	'a JSON string'                             => '"maintenance"',
+	'a JSON number'                             => '1',
+);
+foreach ( $not_answers as $label => $raw ) {
+	reset_state();
+	$GLOBALS['opts'][ LAST ] = on_config( $code_a, 3600 );
+	respond( 200, $raw );
+	module()->refresh_config();
+	check( "a 200 with $label (not a JSON object) keeps the last good code and retries in five minutes", 300 === $GLOBALS['transients'][ T ]['ttl'] && $code_a === $GLOBALS['transients'][ T ]['value']['code'] && $code_a === $GLOBALS['opts'][ LAST ]['code'] );
+}
+foreach ( array( 'an empty object' => '{}', 'enabled false' => '{"enabled":false}', 'enabled "true" as a string' => '{"enabled":"true","code":"' . $code_a . '"}', 'no code' => '{"enabled":true}' ) as $label => $raw ) {
+	reset_state();
+	$GLOBALS['opts'][ LAST ] = on_config( $code_a );
+	respond( 200, $raw );
+	module()->refresh_config();
+	check( "a 200 JSON object with $label is Bluerails speaking: stores off", false === $GLOBALS['opts'][ LAST ]['enabled'] && 3600 === $GLOBALS['transients'][ T ]['ttl'] );
+}
 
 reset_state();
 $GLOBALS['opts'][ LAST ] = on_config( $code_a );
@@ -335,6 +354,20 @@ $GLOBALS['opts'][ LAST ] = on_config( $code_a, 3600 );
 respond( 500, '' );
 module()->refresh_config();
 check( 'on -> 500 (kept): no purge', array() === $GLOBALS['purges'] );
+
+foreach ( array( 403, 404 ) as $status ) {
+	reset_state();
+	$GLOBALS['opts'][ LAST ] = on_config( $code_a, 3600 );
+	respond( $status, '<html>error page</html>' );
+	module()->refresh_config();
+	check( "on -> $status (kept): no purge, the tag still prints", array() === $GLOBALS['purges'] && $tag_a === head() );
+}
+
+reset_state();
+$GLOBALS['opts'][ LAST ] = on_config( $code_a, 3600 );
+respond( 200, '<html>proxy page</html>' );
+module()->refresh_config();
+check( 'on -> 200 that is not JSON (kept): no purge, the tag still prints', array() === $GLOBALS['purges'] && $tag_a === head() );
 
 reset_state();
 $GLOBALS['opts'][ LAST ] = on_config( $code_a, 8 * 86400 );

@@ -24,7 +24,10 @@ MODES = {
     "xss": (200, {"enabled": True, "code": '"><script>alert(1)</script>'}),
     "short": (200, {"enabled": True, "code": "tooShort123"}),
     "notjson": (200, "<html>upstream error page</html>"),
+    "truncated": (200, '{"enabled": true, "code": "BluerailsTes'),
     "500": (500, {"error": "internal"}),
+    "403": (403, "<html><body>Request blocked by the firewall</body></html>"),
+    "404": (404, "<html><body>Not Found</body></html>"),
     "401": (401, {"error": "invalid_api_key"}),
 }
 

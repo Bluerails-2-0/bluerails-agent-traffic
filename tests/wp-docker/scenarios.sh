@@ -129,8 +129,8 @@ check "no tag of ours" "$(is "$(printf '%s' "$HOME_PAGE" | ours | wc -l | tr -d 
 check "homepage rebuilt by the purge (stamp changed from $B_STAMP)" "$([ "$(printf '%s' "$HOME_PAGE" | stamp)" != "$B_STAMP" ] && echo yes || echo no)"
 check "Yoast's tag still byte-identical" "$(is "$(printf '%s' "$HOME_PAGE" | yoast)" "$YOAST_BEFORE")"
 
-echo "== Check 3: malformed codes -> nothing printed"
-for bad in xss short notjson; do
+echo "== Check 3: Bluerails answers with a malformed code -> nothing printed"
+for bad in xss short; do
 	mode on-a
 	refresh
 	home "c3-$bad-before"
@@ -138,26 +138,31 @@ for bad in xss short notjson; do
 	refresh
 	home "c3-$bad-after"
 	check "$bad: no tag of ours" "$(is "$(printf '%s' "$HOME_PAGE" | ours | wc -l | tr -d ' ')" 0)"
-	check "$bad: no injected markup" "$(is "$(printf '%s' "$HOME_PAGE" | grep -c 'alert(1)\|tooShort123\|upstream error page')" 0)"
+	check "$bad: no injected markup" "$(is "$(printf '%s' "$HOME_PAGE" | grep -c 'alert(1)\|tooShort123')" 0)"
 	check "$bad: Yoast's tag the only verification tag" "$(is "$(printf '%s' "$HOME_PAGE" | grep -c 'google-site-verification')" 1)"
 done
 
-echo "== Check 4: server error -> last good code still printed"
-mode on-a
-refresh
-home c4-before
+echo "== Check 4: not an answer from Bluerails (500, non-JSON 200, JSON cut short, 403, 404) -> last good code still printed"
+for bad in 500 notjson truncated 403 404; do
+	mode on-a
+	refresh
+	home "c4-$bad-before"
+	A_STAMP="$(printf '%s' "$HOME_PAGE" | stamp)"
+	check "$bad: precondition, code A on the cached homepage" "$(is "$(printf '%s' "$HOME_PAGE" | ours | grep -c BluerailsTestCodeA)" 1)"
+	mode "$bad"
+	refresh
+	home "c4-$bad-after-cached"
+	check "$bad: cached homepage still prints code A" "$(is "$(printf '%s' "$HOME_PAGE" | ours | grep -c BluerailsTestCodeA)" 1)"
+	check "$bad: no purge (same stamp)" "$(is "$(printf '%s' "$HOME_PAGE" | stamp)" "$A_STAMP")"
+	FRESH="$(visit "/?fresh=$RANDOM")"
+	check "$bad: a freshly rendered page also prints code A, nothing else of ours" "$(is "$(printf '%s' "$FRESH" | ours)" '<meta name="google-site-verification" content="BluerailsTestCodeA_0123456789abcdefXYZ" />')"
+	check "$bad: no error page text on the site" "$(is "$(printf '%s' "$FRESH" | grep -c 'upstream error page\|Request blocked by the firewall')" 0)"
+	TIMEOUT="$(wpcli option get _transient_timeout_bluerails_gsc_verification)"
+	NOW="$(docker exec "$WP" date +%s)"
+	echo "  retry scheduled in $((TIMEOUT - NOW)) s (transient timeout)"
+	check "$bad: retry within five minutes" "$([ $((TIMEOUT - NOW)) -le 300 ] && [ $((TIMEOUT - NOW)) -gt 200 ] && echo yes || echo no)"
+done
 A_STAMP="$(printf '%s' "$HOME_PAGE" | stamp)"
-mode 500
-refresh
-home c4-after-cached
-check "cached homepage still prints code A" "$(is "$(printf '%s' "$HOME_PAGE" | ours | grep -c BluerailsTestCodeA)" 1)"
-check "no purge on a kept config (same stamp)" "$(is "$(printf '%s' "$HOME_PAGE" | stamp)" "$A_STAMP")"
-FRESH="$(visit "/?fresh=$RANDOM")"
-check "a freshly rendered page also prints code A" "$(is "$(printf '%s' "$FRESH" | ours | grep -c BluerailsTestCodeA)" 1)"
-TIMEOUT="$(wpcli option get _transient_timeout_bluerails_gsc_verification)"
-NOW="$(docker exec "$WP" date +%s)"
-echo "  retry scheduled in $((TIMEOUT - NOW)) s (transient timeout)"
-check "retry within five minutes" "$([ $((TIMEOUT - NOW)) -le 300 ] && [ $((TIMEOUT - NOW)) -gt 200 ] && echo yes || echo no)"
 
 echo "== Check 5: 401 -> nothing printed"
 mode 401

@@ -308,9 +308,10 @@ wp-admin, feeds, the REST API, previews or the Customizer.
 **How it is switched.** About once an hour, in the background (WP-cron), the plugin asks
 Bluerails for this site's setting (see "External services"). The code must be 20 to 100
 letters, digits, `-` or `_`; anything else is ignored and nothing is printed. If Bluerails
-refuses the API key or the site, the tag is removed. If Bluerails cannot be reached, the last
-answer stays in use for up to seven days, then the tag is removed until Bluerails answers
-again. The request goes only to an `https` address (plain `http` only while `WP_DEBUG` is
+switches it off, or refuses the API key or the site, the tag is removed. If Bluerails cannot be
+reached, or something on the way answers instead of it (an error page, a firewall's refusal, a
+cut-off reply), the last answer stays in use for up to seven days and is asked for again after
+five minutes; after seven days the tag is removed until Bluerails answers again. The request goes only to an `https` address (plain `http` only while `WP_DEBUG` is
 on), follows no redirects and reads at most 4 KB.
 
 **Page caches.** When the tag appears, disappears or changes, the plugin asks WP Rocket,
