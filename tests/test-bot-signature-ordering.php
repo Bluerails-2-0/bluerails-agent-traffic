@@ -21,6 +21,9 @@ function bluerails_test_match_bot( $user_agent ) {
 	$reflection = new ReflectionClass( 'Bluerails_Bot_Detector' );
 	$instance   = $reflection->newInstanceWithoutConstructor(); // skip add_action(), no WP loaded.
 	$method     = $reflection->getMethod( 'match_bot' );
+	if ( PHP_VERSION_ID < 80100 ) {
+		$method->setAccessible( true ); // needed to invoke a private method before PHP 8.1 (CI runs 7.4)
+	}
 	$result = $method->invoke( $instance, $user_agent );
 	return null === $result ? null : $result['bot_name'];
 }
