@@ -4,7 +4,7 @@ Tags: ai bots, crawler, ai crawler, seo, analytics
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.8.0
+Stable tag: 1.9.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -61,11 +61,17 @@ signature list.
    where to get this hotel's live prices and booking, and reports every GET of them.
    See "Agent door" below.
 
+9. When Bluerails switches it on for your site, prints one Google Search Console
+   verification tag in your pages' `<head>`, so Bluerails can be added as an owner of your
+   site in Google Search Console without signing in to WordPress. See "Google Search
+   Console verification" below.
+
 No database table and no custom schema are used — the plugin stores its settings as
 entries in the standard WordPress Options API (ingest endpoint URL, API key, a CDN
 yes/no flag, the behavioral-signal opt-in flag and the agent-door listing ID), plus the
-cached OpenAI Ads measurement settings (a transient and an option) and the cached
-agent-door documents (transients).
+cached OpenAI Ads measurement settings (a transient and an option), the cached
+agent-door documents (transients) and the cached Search Console verification code (a
+transient and an option).
 
 = External services =
 
@@ -138,6 +144,14 @@ the plugin requests `https://402.bluerails.com/mcp/agent/v1/hotels/<listing ID>/
 in its address and WordPress's standard User-Agent, which names this site's address. It
 carries nothing about the visitor. Without a listing ID, no request goes to
 402.bluerails.com and fetches of these paths are not reported.
+
+**Search Console verification (discovery.bluerails.com).** Once the Ingest Endpoint URL and
+API key are set, about once an hour in the background (WP-cron, never while a visitor waits)
+the plugin requests `/api/search-console-verification` on the same Bluerails host as the
+ingest endpoint. The request carries your API key (as a Bearer token), this site's home
+address (`site`, in the query), the plugin version (`X-Bluerails-Plugin-Version` header) and
+WordPress's standard User-Agent, which names this site's address. It carries nothing about
+any visitor. The answer is on/off and, when on, the verification code to print.
 
 By configuring this plugin you agree to Bluerails' Terms of Service
 (https://bluerails.com/terms) and Privacy Policy (https://bluerails.com/privacy).
@@ -276,6 +290,37 @@ This plugin serves no `/.well-known/oauth-protected-resource`, `/.well-known/mcp
 `llms.txt`. If another plugin serves `oauth-protected-resource` on your site, agents that
 read the door may try to sign in to it; remove it unless you run an MCP server on this site.
 
+= Google Search Console verification (BLUE-2815) =
+
+**Off until Bluerails switches it on** for your site; there is no setting to tick, and nothing
+changes on your pages before that.
+
+**What it prints.** When on, exactly one line in the `<head>` of your site's pages:
+
+    <meta name="google-site-verification" content="…" />
+
+Google reads it to confirm that Bluerails' Google account may be an owner of your site's
+property in Google Search Console, so Bluerails can show you what Google's AI features send
+to your site. Nothing visible changes. Verification tags from other owners (your SEO plugin,
+your theme, your web agency) stay as they are; Google accepts several. It is not printed in
+wp-admin, feeds, the REST API, previews or the Customizer.
+
+**How it is switched.** About once an hour, in the background (WP-cron), the plugin asks
+Bluerails for this site's setting (see "External services"). The code must be 20 to 100
+letters, digits, `-` or `_`; anything else is ignored and nothing is printed. If Bluerails
+refuses the API key or the site, the tag is removed. If Bluerails cannot be reached, the last
+answer stays in use for up to seven days, then the tag is removed until Bluerails answers
+again. The request goes only to an `https` address (plain `http` only while `WP_DEBUG` is
+on), follows no redirects and reads at most 4 KB.
+
+**Page caches.** When the tag appears, disappears or changes, the plugin asks WP Rocket,
+LiteSpeed Cache, W3 Total Cache, SiteGround Optimizer and WP Super Cache, whichever are
+installed, to rebuild the cached homepage. On SiteGround this empties the site's whole
+SiteGround cache once. Other cache plugins and CDNs (such as Cloudflare) keep the old page
+until it expires. On a site where nearly every page comes from the cache, the hourly check
+itself waits until a visit reaches WordPress. With `DISABLE_WP_CRON` set and no system cron
+calling `wp-cron.php`, the check never runs and nothing is printed.
+
 = Known limitations =
 
 * **CDN edge caching**: if a CDN (Cloudflare, CloudFront, etc.) serves a cached page
@@ -369,6 +414,14 @@ run Complianz.
 
 == Changelog ==
 
+= 1.9.0 =
+* Adds Google Search Console verification: once Bluerails switches it on for your site,
+  prints one `google-site-verification` meta tag in the `<head>` of front-end pages, so
+  Bluerails' Google account can be verified as an owner of your site in Search Console
+  without a WordPress sign-in. Other owners' tags are untouched. When the tag changes, the
+  homepage is purged from WP Rocket, LiteSpeed Cache, W3 Total Cache, SiteGround Optimizer
+  or WP Super Cache. Off until Bluerails switches it on.
+
 = 1.8.0 =
 * Adds the agent door: with a Bluerails listing ID set, serves `/.well-known/poppy.json`
   and `/.well-known/poppy-0.4.json` on your own address, fetched from Bluerails and kept
@@ -460,6 +513,9 @@ run Complianz.
   guidance.
 
 == Upgrade Notice ==
+
+= 1.9.0 =
+Lets Bluerails verify its Google Search Console access to your site with one meta tag, switched on by Bluerails. Nothing changes until then.
 
 = 1.8.0 =
 Lets this site serve its own agent door (poppy.json) once Bluerails gives you a listing ID. Nothing changes until one is entered.

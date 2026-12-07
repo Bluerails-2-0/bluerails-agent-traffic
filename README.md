@@ -45,6 +45,10 @@ No build step, no Composer, no npm — plain PHP, installable as-is.
    `/.well-known/poppy.json` and `/.well-known/poppy-0.4.json`, by proxying Bluerails' documents
    for that listing, and reports every GET of them whatever the user agent. See "Agent door"
    below.
+9. (BLUE-2815, off until Bluerails switches it on) Prints the Google Search Console verification
+   tag Bluerails stored for this site, so Bluerails' Google account can be verified as an owner of
+   the site's Search Console property without a WordPress sign-in. See "Search Console
+   verification" below.
 
 ## Setup
 
@@ -385,6 +389,77 @@ files or Rank Math, and are repointed on each site.
 
 Test: `php tests/test-agent-door.php`.
 
+## Search Console verification (BLUE-2815)
+
+`includes/class-bluerails-search-console-verification.php`.
+
+**Why.** Google verifies an owner of a URL-prefix property by finding
+`<meta name="google-site-verification" content="…">` in the `<head>` of the page a signed-out
+visitor gets for the property's address (Google help 9008080). Bluerails stores one code per site
+on its side (visibility-web; per BLUE-2815 only Bluerails staff can set it, and every change is
+audited) and the plugin prints it, so a hotel is connected without anyone signing in to its
+WordPress. Google re-checks the tag from time to time; when it is gone, Google ends the owner's
+access after a grace period it does not publish.
+
+**Config contract.** WP-cron calls
+`GET <ingest endpoint origin>/api/search-console-verification?site=<rawurlencode(home_url('/'))>` with
+`Authorization: Bearer <api_key>`, `Accept: application/json` and
+`X-Bluerails-Plugin-Version: <plugin version>`. The server answers from the account the key belongs
+to and the site address, never fetches that address, and records the version and fetch time.
+Response:
+
+```json
+{ "enabled": true, "code": "Xq3vT9mW2pLr7sKd0fGh5jNc8bYa1eZu4iOw6tRs-_A" }
+```
+
+or `{ "enabled": false }`. `parse_config()` accepts only `enabled` exactly `true` and a string
+`code` matching `\A[A-Za-z0-9_-]{20,100}\z`, the same rule as the endpoint and its database check
+(`\z`, not `$`, because PHP's `$` also accepts a trailing newline). Anything else is off.
+
+| Answer | Cached | Printed |
+|---|---|---|
+| 200 (parsed as above) | transient 1 h, and kept as last good | the code, or nothing |
+| 400, 401, 403, 404 | off, 1 h, and kept as last good | nothing |
+| network error, 5xx, 3xx (no redirects followed), anything else | last good kept, retried after 5 min | last good |
+| last good fetched more than 7 days ago | | nothing |
+
+Same mechanics as the OpenAI Ads module: transient `bluerails_gsc_verification`, last good in the
+option `bluerails_gsc_verification_last` stamped with `fetched_at`, one
+`bluerails_gsc_refresh_verification` single event scheduled from a page view when the transient has
+expired, never a request while a visitor waits. `https` only (http only with `WP_DEBUG`),
+`redirection => 0`, `limit_response_size => 4096`, `timeout => 5`. Saving a new API key or endpoint
+clears both (and purges, below, if a tag was printed). Deactivation clears the scheduled event.
+
+**Output.** On `wp_head` (priority 1), exactly one
+`<meta name="google-site-verification" content="<esc_attr(code)>" />` and nothing else, on front-end
+HTML pages only: not in admin, feeds, REST, AJAX, cron, the Customizer or post previews. Printed once
+even if a theme fires `wp_head` twice. The code is re-validated when printed. Other owners'
+verification tags (an SEO plugin's, the theme's, an agency's) are untouched; Google accepts several.
+
+**Page caches.** When a refresh changes what is printed (off to on, on to off, code A to B), the
+homepage is purged from the page caches present, each call guarded and isolated so one failing
+plugin does not stop the others. Signatures as read in each plugin's source on 2026-12-07:
+
+| Plugin | Call | Source |
+|---|---|---|
+| WP Rocket | `rocket_clean_home()` (`$lang = ''`: the default language's home) | `inc/functions/files.php`, wp-media/wp-rocket `develop` on GitHub (not a release build) |
+| LiteSpeed Cache 7.9.4 | `do_action( 'litespeed_purge_url', $home )`, if `has_action` | `src/api.cls.php:113`, `src/purge.cls.php:1006`; uses the URL's path; in WP-cron it also queues the purge for the next request (`purge.cls.php:732`) |
+| W3 Total Cache 2.11.1 | `w3tc_flush_url( $home )` | `w3-total-cache-api.php:326` |
+| SiteGround Optimizer 7.8.6 | `sg_cachepress_purge_cache( $home )` | `helpers/helpers.php:17`; for the home address it includes child paths, so the whole site's SiteGround cache is emptied once per switch |
+| WP Super Cache 3.1.5 | `wpsc_delete_url_cache( $home )` | `wp-cache-phase2.php:1626`; strips `get_option( 'home' )` from the URL to find the folder, so `$home` is that option plus `/` |
+
+`$home` is `trailingslashit( get_option( 'home' ) )`. Nothing is purged when nothing changed, and
+page views never purge. Not covered: CDNs (Cloudflare and the like), host caches without one of
+these plugins, other cache plugins, and language homepages other than the default; there the change
+shows when the cached page expires. A heavily cached site also refreshes late: the refresh is
+scheduled only by a page view that reaches WordPress (a cache miss), then runs on the next WP-cron
+(WordPress 7.1 spawns it at the end of that same request). With `DISABLE_WP_CRON` and no system
+cron, it never runs and nothing is printed; Discovery's last-fetch record is what shows that.
+
+Test: `php tests/test-search-console-verification.php`. Real-WordPress proof (PHP 7.4 and 8.3, WP
+Super Cache, Yoast SEO's own verification tag, a mock server): `REVIEW-BLUE-2815-wordpress-proof.md`,
+harness in `tests/wp-docker/`.
+
 ## Why `wp_loaded`, not `template_redirect`
 
 WordPress's own hook reference recommends the earlier hooks (`init`/`wp_loaded`) for
@@ -435,6 +510,9 @@ notice both point customers at Connect Logs now, not just at the limitation.
   loader and booking-click `checkout_started`.
 - `includes/class-bluerails-agent-door.php` — (BLUE-2656) serves `/.well-known/poppy.json` and
   `poppy-0.4.json` by proxying the listing's documents from 402.bluerails.com.
+- `includes/class-bluerails-search-console-verification.php` — (BLUE-2815) fetches and caches the
+  site's Google Search Console verification code from Bluerails, prints its meta tag and purges the
+  homepage from page caches when it changes.
 - `includes/plugin-update-checker/` — (BLUE-1534) vendored `YahnisElsts/plugin-update-checker`
   (PUC) v5.7, unmodified. Initialized in the main plugin file, pointed at this repo's own
   GitHub Releases, so installed sites get WordPress core's native update notice instead of a
@@ -450,8 +528,9 @@ No database schema — WordPress options only: `bluerails_agent_traffic_endpoint
 `bluerails_agent_traffic_behavioral_enabled` (BLUE-1474, OFF by default) and
 `bluerails_agent_door_listing_id` (BLUE-2656, empty by default), all via the standard
 WordPress Options API, plus BLUE-2725's cached config (`bluerails_oai_ads_config` transient,
-`bluerails_oai_ads_config_last` option) and BLUE-2656's cached documents
-(`bluerails_agent_door_<md5>` transients).
+`bluerails_oai_ads_config_last` option), BLUE-2656's cached documents
+(`bluerails_agent_door_<md5>` transients) and BLUE-2815's cached verification code
+(`bluerails_gsc_verification` transient, `bluerails_gsc_verification_last` option).
 
 ## Cutting a release
 

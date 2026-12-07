@@ -24,3 +24,6 @@ jobs:
           php-version: "7.4"
 
       - run: php bin/boot-test.php
+
+      - name: PHP unit tests
+        run: for t in tests/test-*.php; do echo "== $t"; php "$t" || exit 1; done
